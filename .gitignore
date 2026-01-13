@@ -1,0 +1,5 @@
+/target
+
+/secrets
+*.env
+log.txt
