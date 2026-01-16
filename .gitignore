@@ -1,5 +1,6 @@
 /target
 
 /secrets
+/data
 *.env
 log.txt

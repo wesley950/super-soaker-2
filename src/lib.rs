@@ -1,5 +1,9 @@
+use chrono::{Days, Utc};
+use eyre::Result;
 use schemars::{JsonSchema, Schema};
 use serde::{Deserialize, Serialize};
+
+use crate::backends::{Backend, hubspot::Hubspot, wordpress::Wordpress};
 
 #[derive(Debug, Serialize)]
 pub struct WrappedSchema {
@@ -75,24 +79,64 @@ pub struct StructuredOutline {
 }
 
 #[derive(Debug, Deserialize, Serialize)]
-pub struct WordpressSecret {
-    pub user: String,
-    pub password: String,
-    pub url: String,
+pub struct Publisher {
+    pub wordpress: Option<Wordpress>,
+    pub hubspot: Option<Hubspot>,
 }
 
-#[derive(Debug, Deserialize, Serialize)]
-pub struct HubspotSecret {
-    pub access_token: String,
-    pub blog_author_id: String,
-    pub content_group_id: String,
+impl Publisher {
+    pub async fn publish(self: &mut Self, results: Vec<serde_json::Value>) -> Result<()> {
+        const POSTS_PER_DAY: u64 = 4;
+
+        let start_of_posting = Utc::now();
+        let client = reqwest::Client::new();
+        let count = results.len();
+
+        for (result, idx) in results.into_iter().zip(0..count) {
+            let post = serde_json::from_value::<PostOutput>(result)?;
+
+            log::debug!("Publishing {idx}/{} (\"{}\")", count, post.title);
+
+            if let Some(wordpress) = &self.wordpress {
+                let delta_days = idx as u64 / POSTS_PER_DAY;
+                let publish_date = start_of_posting.checked_add_days(Days::new(delta_days));
+
+                wordpress
+                    .publish(
+                        &post.title,
+                        &post.slug,
+                        &post.full_article,
+                        &post.meta_description,
+                        publish_date,
+                        &client,
+                    )
+                    .await?;
+            }
+
+            if let Some(hubspot) = &self.hubspot {
+                let publish_date = Utc::now().checked_sub_days(Days::new(14));
+
+                hubspot
+                    .publish(
+                        &post.title,
+                        &post.slug,
+                        &post.full_article,
+                        &post.meta_description,
+                        publish_date,
+                        &client,
+                    )
+                    .await?;
+            }
+        }
+
+        Ok(())
+    }
 }
 
-#[derive(Debug, Deserialize, Serialize)]
-pub struct Secret {
-    pub wordpress: Option<WordpressSecret>,
-    pub hubspot: Option<HubspotSecret>,
-}
-
+pub mod article_generator;
+pub mod backends;
+pub mod link_tracker;
 pub mod models;
+pub mod response_publisher;
 pub mod schema;
+pub mod setting_ingester;
